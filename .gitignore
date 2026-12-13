@@ -221,3 +221,12 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Project datasets and generated lake files
+data/
+lake/
+/lake_incremental/
+
+# Incremental state and temporary files
+state.json
+*.tmp
