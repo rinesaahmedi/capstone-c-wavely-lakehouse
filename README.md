@@ -38,7 +38,7 @@ flowchart TD
     P --> D["Data quality checks"]
     G --> D
     G --> V["Section 10 · charts and insights"]
-    D -->|Incremental publish| M["state.json"]
+    D -->|Checks pass| M["state.json"]
 ```
 
 | Layer | Responsibility |
@@ -68,11 +68,15 @@ The full-refresh `run_pipeline()` overwrites the Parquet outputs in `lake/` and 
 
 ## Incremental processing
 
-Each call to `run_incremental(inbox, lake)` selects the earliest unprocessed filename currently in the inbox. It writes Bronze, Silver, and Quarantine for that file into a new run directory, preserves earlier day folders, and rebuilds Gold from all committed Silver batches plus the new batch. When a late file arrives, Gold recomputes each adjacent comparison for which both snapshots are available.
+Notebook 03 follows Session 9. `load_state()` reads a JSON list of processed filenames from `lake_incremental/state.json`. `find_new_files(processed)` selects unseen daily JSONL files. If there are none, the pipeline returns without writing anything.
 
-After the quality checks pass, the notebook atomically replaces `state.json` with the ordered list of processed filenames and run directories. The last entry points to the current Gold tables. A failed run leaves the previous published state and Gold readable, and its output folder stays outside the published history. A retry writes to a fresh folder. An empty queue leaves state and outputs untouched.
+Each file has its own date folder in Bronze, Silver and Quarantine, for example `lake_incremental/silver/playlist_tracks/2026-09-04/`. Retrying a batch overwrites those dates and preserves earlier batches. Gold is rebuilt once per batch from the complete Silver history. A late September 4 file fills in both September 3–4 and September 4–5 comparisons. The pipeline never compares September 3 directly with September 5.
 
-The isolated demonstration processed all seven files, including a late arrival and a simulated failure before publication. The retry published the file once, restored both adjacent comparisons, and the idle rerun made no changes. All five Gold tables matched the full-refresh baseline using duplicate-sensitive row comparisons. The test compares source basenames and excludes ingestion timestamps.
+Only after all five checks pass does `save_state()` record the filenames. The final cell runs the pipeline again and checks that the filenames and change count stay the same. With the supplied seven files, expect **1,911 changes**.
+
+In a separate test, September 4 arrived after September 7. Reprocessing September 4 restored both adjacent comparisons and preserved the earlier Bronze, Silver and Quarantine files. All five Gold tables matched the full refresh in both arrival orders. The comparison checked duplicate rows in both directions with `exceptAll`, ignored `_ingested_at` and compared source filenames without their directory paths.
+
+The local `advanced-incremental` branch preserves the original implementation with separate run directories and versioned Gold. Use separate output folders for the two implementations because their state formats differ.
 
 ## Repository structure
 
@@ -80,10 +84,10 @@ The isolated demonstration processed all seven files, including a late arrival a
 | --- | --- |
 | [`notebooks/01_exploration.ipynb`](notebooks/01_exploration.ipynb) | Source schemas, reference checks, and daily snapshot profiling |
 | [`notebooks/02_pipeline.ipynb`](notebooks/02_pipeline.ipynb) | Full refresh, Silver tests, quality checks, idempotency, and charts |
-| [`notebooks/03_incremental_pipeline.ipynb`](notebooks/03_incremental_pipeline.ipynb) | Incremental implementation, replay, retry, and full-refresh comparison |
+| [`notebooks/03_incremental_pipeline.ipynb`](notebooks/03_incremental_pipeline.ipynb) | Filename tracking, daily processing, Gold rebuild and rerun check |
+| [`notebooks/wavely_transforms.py`](notebooks/wavely_transforms.py) | Importable copies of the schema and transformation rules from 02, plus Gold and quality checks for 03 |
 | `data/` | Local course dataset, excluded from Git |
-| `lake/` and `lake_incremental/` | Full-refresh output and an example incremental output directory, both excluded from Git |
-| `.cache/` | Isolated incremental demo and comparison outputs, excluded from Git |
+| `lake/` and `lake_incremental/` | Full-refresh output and incremental output, both excluded from Git |
 
 ## Installation and execution
 
@@ -110,17 +114,18 @@ The project uses Python, Apache Spark through PySpark, local Parquet, JSONL and 
        └── users.csv
    ```
 
-3. Start JupyterLab with `jupyter lab` from the repository root. Open a notebook from the table above and use **Restart Kernel and Run All**. Start with `01` for exploration, `02` for a full refresh, or `03` for the isolated incremental demo. The incremental demo creates its own full-refresh baseline under `.cache/`.
+3. Start JupyterLab with `jupyter lab` from the repository root. Open a notebook from the table above and use **Restart Kernel and Run All**. Start with `01` for exploration, `02` for a full refresh, or `03` for incremental processing. The incremental notebook can run independently.
 
-4. For a single incremental batch, run the setup and implementation cells in `03`, place complete files named `playlist_snapshots_YYYY-MM-DD.jsonl` in a dedicated inbox, then call `run_incremental(inbox, lake)` once. Use a separate local output directory such as `lake_incremental/`.
+4. Add complete files named `playlist_snapshots_YYYY-MM-DD.jsonl` to `data/playlists/` and rerun `03`. Keep the state file and the daily folders together. To replay all dates from scratch, start with a fresh incremental output folder.
 
 ## Limitations and future improvements
 
 - Daily snapshots capture net membership changes between complete consecutive exports. Intra-day actions and removal actors cannot be recovered from this dataset.
 - Genre shares describe playlist memberships and detected additions. The role comparison is descriptive and uses unequal sample sizes.
 - The incremental implementation assumes one writer, immutable input files, and stable reference CSVs. Corrected inputs or changed references require a fresh lake.
-- Gold is rebuilt from all Silver history after each successful arrival, and old versions and failed run folders accumulate. At larger scale, date-partitioned tables and targeted recomputation could reduce work, while transactional storage and orchestration could support concurrent writers and managed retries.
-- The count assertions in the notebook demonstrations use the supplied seven-day dataset as their baseline.
+- Publication across tables is **not atomic**. A failure can leave some tables updated and others incomplete. Keep the input files available and rerun the batch before reading results. If the state file itself is damaged, rebuild from the original files in a fresh folder.
+- Rebuilding all five Gold tables is practical for seven days. Its cost grows with the Silver history.
+- Notebook 02 remains self-contained. Keep the rules in `wavely_transforms.py` in sync with it when changing transformations.
 
 ## Author
 
