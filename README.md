@@ -68,15 +68,17 @@ The full-refresh `run_pipeline()` overwrites the Parquet outputs in `lake/` and 
 
 ## Incremental processing
 
-Notebook 03 follows Session 9. `load_state()` reads a JSON list of processed filenames from `lake_incremental/state.json`. `find_new_files(processed)` selects unseen daily JSONL files. If there are none, the pipeline returns without writing anything.
+Notebook 02 defines the source schema, Bronze ingestion, Silver and quarantine rules, five Gold calculations and quality checks. Notebook 03 loads those definitions and the Spark session with `%run -i`. It sets `RUN_FULL_REFRESH` to `False` while loading 02 so that the full refresh, tests and charts are skipped. It then restores the flag. Both notebooks can start from a fresh kernel.
 
-Each file has its own date folder in Bronze, Silver and Quarantine, for example `lake_incremental/silver/playlist_tracks/2026-09-04/`. Retrying a batch overwrites those dates and preserves earlier batches. Gold is rebuilt once per batch from the complete Silver history. A late September 4 file fills in both September 3–4 and September 4–5 comparisons. The pipeline never compares September 3 directly with September 5.
+Notebook 03 uses the filename tracking pattern from Session 9. `load_state()` reads a JSON list of processed filenames from `lake_incremental/state.json`. `find_new_files(processed)` selects unseen daily JSONL files. If there are none, the pipeline returns without writing anything.
 
-Only after all five checks pass does `save_state()` record the filenames. The final cell runs the pipeline again and checks that the filenames and change count stay the same. With the supplied seven files, expect **1,911 changes**.
+Use one file per day named `playlist_snapshots_YYYY-MM-DD.jsonl` with a valid calendar date. Bronze, Silver and Quarantine store each day in a separate folder, for example `lake_incremental/silver/playlist_tracks/2026-09-04/`. Retrying a batch overwrites those dates and preserves earlier batches. Gold is rebuilt once per batch from the complete Silver history. A late September 4 file fills in both September 3–4 and September 4–5 comparisons. The pipeline never compares September 3 directly with September 5.
 
-In a separate test, September 4 arrived after September 7. Reprocessing September 4 restored both adjacent comparisons and preserved the earlier Bronze, Silver and Quarantine files. All five Gold tables matched the full refresh in both arrival orders. The comparison checked duplicate rows in both directions with `exceptAll`, ignored `_ingested_at` and compared source filenames without their directory paths.
+Session 9 saves filenames after writing Bronze. Here, `save_state()` records them only after all five quality checks pass. The final code cell runs the pipeline again and checks that the filenames and change count stay the same. With the supplied seven files, expect **1,911 changes**.
 
-The local `advanced-incremental` branch preserves the original implementation with separate run directories and versioned Gold. Use separate output folders for the two implementations because their state formats differ.
+In a separate test, September 4 arrived after September 7. Processing September 4 restored both adjacent comparisons and preserved the earlier Bronze, Silver and Quarantine files. All five Gold tables matched the full refresh in both arrival orders. The comparison checked duplicate rows in both directions with `exceptAll`, ignored `_ingested_at` and compared source filenames without their directory paths.
+
+The [`advanced-incremental` branch](https://github.com/rinesaahmedi/capstone-c-wavely-lakehouse/tree/advanced-incremental) preserves the original implementation with separate run directories and versioned Gold. Use separate output folders for the two implementations because their state formats differ.
 
 ## Repository structure
 
@@ -85,47 +87,75 @@ The local `advanced-incremental` branch preserves the original implementation wi
 | [`notebooks/01_exploration.ipynb`](notebooks/01_exploration.ipynb) | Source schemas, reference checks, and daily snapshot profiling |
 | [`notebooks/02_pipeline.ipynb`](notebooks/02_pipeline.ipynb) | Full refresh, Silver tests, quality checks, idempotency, and charts |
 | [`notebooks/03_incremental_pipeline.ipynb`](notebooks/03_incremental_pipeline.ipynb) | Filename tracking, daily processing, Gold rebuild and rerun check |
-| [`notebooks/wavely_transforms.py`](notebooks/wavely_transforms.py) | Importable copies of the schema and transformation rules from 02, plus Gold and quality checks for 03 |
+| [`requirements.txt`](requirements.txt) | Python packages for the notebook kernel |
 | `data/` | Local course dataset, excluded from Git |
 | `lake/` and `lake_incremental/` | Full-refresh output and incremental output, both excluded from Git |
 
 ## Installation and execution
 
-The project uses Python, Apache Spark through PySpark, local Parquet, JSONL and CSV inputs, Jupyter, and Matplotlib. The notebooks were validated with **Python 3.13.7**, **PySpark 3.5.9**, and **Java 17**. Spark interprets timestamps in UTC.
+### 1. Prepare Python and Java
 
-1. Install Python and Java 17. Make Java available on `PATH` or set `JAVA_HOME`. Clone the repository and install the notebook dependencies in your Python environment.
+Use 64-bit Python 3.13 and JDK 17. Set `JAVA_HOME` to the JDK directory and add its `bin` directory to `PATH`. Check `python --version` and `java -version` in a new terminal. The project uses local Spark with UTC timestamps. PySpark includes Spark.
 
-   ```sh
-   git clone https://github.com/rinesaahmedi/capstone-c-wavely-lakehouse.git
-   cd capstone-c-wavely-lakehouse
-   python -m pip install "pyspark==3.5.9" "matplotlib==3.10.6" jupyterlab
-   ```
+On Windows, obtain matching Hadoop 3.3.4 Windows binaries from a trusted source. Set `HADOOP_HOME` to the directory containing `bin\winutils.exe` and `bin\hadoop.dll`. Add `%HADOOP_HOME%\bin` to `PATH` and restart the terminal or editor. Notebooks 02 and 03 check both files before starting Spark. Linux and macOS skip this step.
 
-   On Windows, place compatible `winutils.exe` and `hadoop.dll` in `%HADOOP_HOME%\bin`. The pipeline notebooks default to `%LOCALAPPDATA%\SparkTools\hadoop-3.3.4` when `HADOOP_HOME` is unset.
+### 2. Create a clean notebook environment
 
-2. Obtain the course dataset separately and place it under `data/`.
+```sh
+git clone https://github.com/rinesaahmedi/capstone-c-wavely-lakehouse.git
+cd capstone-c-wavely-lakehouse
+python -m venv .venv
+```
 
-   ```text
-   data/
-   ├── playlists/     # Seven daily JSONL files for 2026-09-01 through 2026-09-07
-   └── reference/
-       ├── artists.csv
-       ├── tracks.csv
-       └── users.csv
-   ```
+Activate the environment with `.venv\Scripts\Activate.ps1` in PowerShell, `.venv\Scripts\activate.bat` in Command Prompt or `source .venv/bin/activate` on Linux and macOS. On systems where Python 3.13 is named `python3.13`, use that command to create the environment.
 
-3. Start JupyterLab with `jupyter lab` from the repository root. Open a notebook from the table above and use **Restart Kernel and Run All**. Start with `01` for exploration, `02` for a full refresh, or `03` for incremental processing. The incremental notebook can run independently.
+```sh
+python -m pip install -r requirements.txt
+python -m pip check
+python -m ipykernel install --sys-prefix --name wavely --display-name "Python (Wavely)"
+```
 
-4. Add complete files named `playlist_snapshots_YYYY-MM-DD.jsonl` to `data/playlists/` and rerun `03`. Keep the state file and the daily folders together. To replay all dates from scratch, start with a fresh incremental output folder.
+The kernel uses PySpark for processing, Matplotlib and its inline backend for charts, and IPython with `ipykernel` for notebook execution. IPython needs `nbformat` to read notebook 02 through `%run -i`. Install all packages in the same environment. Pip resolves their dependencies.
+
+### 3. Add the course data
+
+Obtain the Wavely dataset separately. It is excluded from Git. Place all seven daily files for September 1–7, 2026 and the three reference files under the repository root.
+
+```text
+data/
+├── playlists/
+│   ├── playlist_snapshots_2026-09-01.jsonl
+│   ├── ...
+│   └── playlist_snapshots_2026-09-07.jsonl
+└── reference/
+    ├── artists.csv
+    ├── tracks.csv
+    └── users.csv
+```
+
+### 4. Run either pipeline
+
+Open the repository in a Jupyter-compatible editor such as VS Code with the Python and Jupyter extensions. Select the `.venv` interpreter as the notebook kernel. For a browser interface, install and launch JupyterLab from the activated environment.
+
+```sh
+python -m pip install "jupyterlab>=4,<5"
+python -m jupyter lab
+```
+
+Select **Python (Wavely)** in JupyterLab. Use **Restart Kernel and Run All** for each notebook. On Windows, start one Spark session at a time. Simultaneous launches can collide on a temporary launcher file. Keep both notebooks together in `notebooks/` and start the kernel from that folder or the repository root.
+
+- `02_pipeline.ipynb` builds `lake/` from the source files, runs the validation and idempotency tests, and displays four charts.
+- `03_incremental_pipeline.ipynb` creates `lake_incremental/` and its own `state.json`. It can run first, even when `lake/` does not exist. To process another day, add a complete `playlist_snapshots_YYYY-MM-DD.jsonl` file and rerun 03. Keep the state file and daily folders together.
+
+With a fresh output directory and the supplied data, each pipeline should pass all five quality checks and report **1,911 track changes**. Rerunning 03 without adding files should print `No new files.` and preserve the count. Neither pipeline requires previously generated outputs or a project dependency cache.
 
 ## Limitations and future improvements
 
 - Daily snapshots capture net membership changes between complete consecutive exports. Intra-day actions and removal actors cannot be recovered from this dataset.
 - Genre shares describe playlist memberships and detected additions. The role comparison is descriptive and uses unequal sample sizes.
-- The incremental implementation assumes one writer, immutable input files, and stable reference CSVs. Corrected inputs or changed references require a fresh lake.
-- Publication across tables is **not atomic**. A failure can leave some tables updated and others incomplete. Keep the input files available and rerun the batch before reading results. If the state file itself is damaged, rebuild from the original files in a fresh folder.
+- The incremental implementation assumes one writer, immutable input files, and stable reference CSVs. The pipeline skips filenames already in state, even if their contents change. Rebuild in a fresh lake if a processed file or reference changes.
+- Publication across tables is **not atomic**. A failure can leave some tables updated and others incomplete. Gold reads every daily Silver folder, including any left by a failed batch. Keep all pending input files available and rerun the batch before reading results. If the state file itself is damaged, rebuild from the original files in a fresh folder.
 - Rebuilding all five Gold tables is practical for seven days. Its cost grows with the Silver history.
-- Notebook 02 remains self-contained. Keep the rules in `wavely_transforms.py` in sync with it when changing transformations.
 
 ## Author
 
